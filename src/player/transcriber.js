@@ -75,9 +75,10 @@ export function createTranscriber() {
     /**
      * Recognizes the broadcast from where it stopped last time until its end; on a live one, keeps
      * waiting for more audio. Returns when the broadcast is done or `signal` aborts.
+     * `prompt` is told to the model beforehand: the words it should spell as given (see whisperPrompt).
      * `onLoading({ loaded, total })` reports the model download, `onProgress(transcript, total)` each recognized window.
      */
-    async run({ playlistUrl, streamId, ended, language, signal, onLoading, onProgress }) {
+    async run({ playlistUrl, streamId, ended, language, prompt, signal, onLoading, onProgress }) {
       onLoadProgress = onLoading;
       const audioUrl = await findAudioPlaylist(playlistUrl, signal);
       let modelLoaded = false; // loaded when a window needs it: a broadcast that is done, or silent, never does
@@ -107,7 +108,7 @@ export function createTranscriber() {
             onLoading(null);
             modelLoaded = true;
           }
-          recognized = await worker.ask({ type: "transcribe", audio, language: language || undefined }, [audio.buffer]);
+          recognized = await worker.ask({ type: "transcribe", audio, language: language || undefined, prompt }, [audio.buffer]);
         }
         const to = windowEnd(recognized.pauses, window.start, from, from + length);
         transcript = addLines(transcript, recognized.chunks, window.start, from, to);

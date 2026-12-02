@@ -1,7 +1,7 @@
 // Moments of a broadcast where the speech has one of the user's keywords (a voiced donation, say):
 // the panel next to the chat with the keyword list, the recognition switch and the list of timecodes,
 // and the ticks over the seek bar. The speech is recognized by transcriber.js.
-import { compileKeywords, findMoments } from "../core/keywords.js";
+import { compileKeywords, findMoments, whisperPrompt } from "../core/keywords.js";
 import { isModelDownloaded, MODEL_SIZE_GB } from "../core/model-cache.js";
 import { emptyTranscript, loadTranscript, saveTranscript, TRANSCRIPT_VERSION } from "../core/transcript.js";
 import { createTranscriber } from "./transcriber.js";
@@ -191,6 +191,7 @@ export function createMoments({ video, readSetting, writeSetting, formatTime }) 
         streamId: job.streamId,
         ended: !job.live,
         language: languageSelect.value,
+        prompt: whisperPrompt(keywordsInput.value), // as of the start: the words typed later are used by the next run
         signal: own.signal,
         onLoading: (progress) => {
           loading = progress;

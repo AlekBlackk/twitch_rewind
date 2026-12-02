@@ -1,8 +1,9 @@
 // Speech recognition in a worker, so the page stays responsive: Whisper large-v3-turbo on the GPU (WebGPU),
 // and Silero VAD on the processor, which tells the speech in the audio from music, noise and silence.
-// Messages in:  { id, type: "load" } | { id, type: "transcribe", audio: Float32Array (16 kHz), language }
+// Messages in:  { id, type: "load" } | { id, type: "transcribe", audio: Float32Array (16 kHz), language, prompt }
 // Messages out: { type: "progress", loaded, total } while the model downloads, then { id, result } or { id, error }.
 import { AutoModel, env, pipeline, Tensor } from "../../vendor/transformers.bundle.min.js";
+import { decoderStart, recognizeSpeech } from "../core/whisper.js";
 import { SAMPLE_RATE } from "../core/audio.js";
 import { MODEL, modelCache } from "../core/model-cache.js";
 import { CONTEXT_SAMPLES, FRAME_SAMPLES, pauseMiddles, speechSegments, vadInput } from "../core/vad.js";
@@ -58,13 +59,14 @@ async function speechProbabilities(audio) {
  * Only speech goes to Whisper, a stretch of it at a time: it starts and ends between phrases, so nothing is cut, and
  * the library's gluing of overlapping chunks (which once joined phrases from different places into one line) is not needed.
  */
-async function transcribe({ audio, language }) {
+async function transcribe({ audio, language, prompt }) {
+  const prefix = decoderStart(recognizer.tokenizer, language, prompt);
   const lines = [];
   const seconds = audio.length / SAMPLE_RATE;
   const segments = speechSegments(await speechProbabilities(audio), seconds);
   for (const { start, end } of segments) {
     const speech = audio.slice(Math.round(start * SAMPLE_RATE), Math.round(end * SAMPLE_RATE));
-    const { chunks } = await recognizer(speech, { language, task: "transcribe", return_timestamps: true });
+    const { chunks } = await recognizeSpeech(recognizer, speech, language, prefix);
     for (const { timestamp, text } of chunks) {
       const cleaned = text.replace(INVENTED, "").replace(/\s{2,}/g, " ").trim();
       // Whisper repeats a phrase over music and noise: the same line twice in a row is dropped
