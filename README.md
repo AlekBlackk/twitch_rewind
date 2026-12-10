@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/readme-cover.png" alt="Иллюстрация Twitch Rewind с полосой перемотки и отметками моментов" width="100%">
+<img src=".github/assets/readme-cover.png" alt="Иллюстрация Twitch Rewind с полосой перемотки и отметками моментов" width="100%">
 
 # Twitch Rewind
 
