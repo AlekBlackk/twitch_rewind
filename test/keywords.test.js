@@ -101,3 +101,70 @@ test("a keyword still being typed is found with a vowel lost, but not with anoth
   assert.deepEqual(matches("вайл", "nzai valoli"), [[5, 11]]);
   assert.deepEqual(matches("донат", "доват и донт"), [[8, 12]]); // a consonant is not forgiven, a vowel is
 });
+
+test("English nicknames match their Russian spellings and Whisper variants in both directions", () => {
+  assert.deepEqual(matches("enzzai", "привет энзай и ензай"), [[7, 12], [15, 20]]);
+  assert.deepEqual(matches("энзай", "привет enzzai"), [[7, 13]]);
+  assert.deepEqual(matches("ензай", "привет enzzai"), [[7, 13]]);
+  assert.deepEqual(matches("enzzai", "обмен за 50, затем nzai"), [[19, 23]]);
+  assert.deepEqual(matches("enzzai", "Ливан энд зайс, такой фрик."), [[6, 14]]);
+  assert.deepEqual(matches("enzzai", "Еще, Горилыч делает обмен за 50 тысяч!"), []);
+
+  assert.deepEqual(matches("whylollycry", "это вайлоликрай и вайлолликрай"), [[4, 15], [18, 30]]);
+  assert.deepEqual(matches("вайлоликрай", "это whylollycry"), [[4, 15]]);
+  assert.deepEqual(matches("вайлолликрай", "это whylollycry"), [[4, 15]]);
+  assert.deepEqual(matches("whylollycry", "это либо nzai valoli край либо ваня"), [[14, 25]]);
+});
+
+test("English loanwords match Cyrillic transcriptions in both directions", () => {
+  const pairs = [
+    ["стрим", "stream"],
+    ["твич", "twitch"],
+    ["клатч", "clutch"],
+    ["кринж", "cringe"],
+    ["чек", "check"],
+    ["лайк", "like"],
+    ["найс", "nice"],
+    ["шэдоу", "shadow"],
+    ["кэри", "carry"],
+    ["спидран", "speedrun"],
+    ["буст", "boost"],
+    ["ютуб", "youtube"],
+    ["майнкрафт", "minecraft"],
+    ["джокер", "joker"],
+    ["гейм", "game"],
+    ["файт", "fight"],
+    ["клип", "clip"],
+    ["крафт", "craft"],
+    ["квест", "quest"],
+    ["бокс", "box"],
+    ["донат", "donate"],
+    ["донейт", "donate"],
+    ["экшн", "action"],
+    ["челлендж", "challenge"],
+    ["вайп", "wipe"],
+    ["рейдж", "rage"],
+    ["гугл", "google"],
+  ];
+  for (const [ru, en] of pairs) {
+    assert.deepEqual(matches(ru, `тут ${en}!`), [[4, 4 + en.length]], `${ru} should match ${en}`);
+    assert.deepEqual(matches(en, `тут ${ru}!`), [[4, 4 + ru.length]], `${en} should match ${ru}`);
+  }
+});
+
+test("doubled letters match single ones without breaking two-letter abbreviations", () => {
+  assert.deepEqual(matches("донат", "спасибо за доннат"), [[11, 17]]);
+  assert.deepEqual(matches("челендж", "новый челлендж"), [[6, 14]]);
+  assert.deepEqual(matches("кэрри", "хороший кэри"), [[8, 12]]);
+  assert.deepEqual(matches("gg", "это игра, а не гг"), [[15, 17]]);
+  assert.deepEqual(matches("гг", "это game, а не gg"), [[15, 17]]);
+  assert.deepEqual(matches("1000", "получил 10, 100 и 1000 рублей"), [[18, 22]]);
+  assert.deepEqual(matches("ааа", "просто мама и ааа!"), [[14, 17]]);
+});
+
+test("voiced/voiceless consonant swaps are forgiven on longer words but not on short ones", () => {
+  assert.deepEqual(matches("дискорд", "зайди в дескорт"), [[8, 15]]);
+  assert.deepEqual(matches("дело", "тело"), []);
+  assert.deepEqual(matches("роза", "роса"), []);
+  assert.deepEqual(matches("joker", "покер и брокер"), []);
+});

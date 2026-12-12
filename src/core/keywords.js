@@ -7,12 +7,33 @@
 // keywords are compared in one Latin spelling, and a longer keyword is found with a letter or two wrong, and
 // whatever the spaces in it are.
 
-// Cyrillic is spelled as Whisper spells Russian in Latin; "й", "ы", "y", "j" all sound like "и".
+// Cyrillic and Latin are mapped to one phonetic Latin spelling so Whisper's alternating scripts and
+// English loanwords in Russian speech ("стрим"/"stream", "enzzai"/"энзай", "whylollycry"/"вайлоликрай")
+// compare alike.
 const LATIN = {
   а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "i", к: "k", л: "l",
   м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh",
-  щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "iu", я: "ia", y: "i", j: "i", w: "v",
+  щ: "sh", ъ: "", ы: "i", ь: "", э: "e", ю: "iu", я: "ia", y: "i", j: "zh", w: "v", x: "ks", q: "k",
 };
+const PHONETIC_RULES = {
+  t: [["tion", "shn"], ["tch", "ch"]],
+  s: [["sion", "shn"]],
+  d: [["dge", "zh"]],
+  i: [["igh", "ai"]],
+  д: [["дж", "zh"]],
+  т: [["тч", "ch"]],
+  c: [["ck", "k"], ["ch", "ch"]],
+  p: [["ph", "f"]],
+  w: [["wh", "v"]],
+  q: [["qu", "kv"]],
+  e: [["ee", "i"], ["ea", "i"]],
+  o: [["oo", "u"], ["ow", "ou"]],
+};
+const LATIN_WORD = /^[a-z]+$/;
+// Monosyllabic Latin magic-e words ("game" -> "geim", "like" -> "laik", "rage" -> "reizh").
+const MAGIC_E = /^([^aeiouy]*)([aiy])(?:[bcdfghjklmnpqrstvwxz]e|ge)$/;
+const CONSONANT_BEFORE_E = /[aeiouy].*[bcdfghjklmnpqrstvwxz]e$/;
+const SIMILAR_CONSONANTS = new Set(["bp", "pb", "vf", "fv", "gk", "kg", "dt", "td", "zs", "sz"]);
 const isLetter = (char) => /[\p{L}\p{N}]/u.test(char);
 
 // A keyword may be found with errors: a letter lost, added or changed. Whisper mostly loses or changes vowels
@@ -28,22 +49,88 @@ const allowedErrors = (letters) => {
   return letters < 6 ? VOWEL_ERROR : Math.max(1, Math.floor(letters / LETTERS_PER_ERROR));
 };
 const lossCost = (letter) => (isVowel(letter) ? VOWEL_ERROR : 1); // a letter lost or added
-const changeCost = (from, to) => (from === to ? 0 : isVowel(from) && isVowel(to) ? VOWEL_ERROR : 1);
+const changeCost = (from, to, forgiveVoicing) => {
+  if (from === to) return 0;
+  if (isVowel(from) && isVowel(to)) return VOWEL_ERROR;
+  if (forgiveVoicing && SIMILAR_CONSONANTS.has(from + to)) return VOWEL_ERROR;
+  return 1;
+};
+
+/** Append one word (a contiguous run of letters) in the common phonetic spelling, preserving `origin` indices. */
+function spellWord(rawWord, wordStart, out) {
+  const word = rawWord.toLowerCase();
+  const isLatin = LATIN_WORD.test(word);
+  const magic = isLatin && word.length >= 4 ? MAGIC_E.exec(word) : null;
+  const magicIndex = magic ? magic[1].length : -1;
+  const dropFinalE = isLatin && word.length >= 4 && !word.endsWith("ge") && CONSONANT_BEFORE_E.test(word);
+  const collapseDoubles = word.length >= 3 && new Set(word).size > 1;
+  let lastChar = "";
+
+  const push = (letters, index) => {
+    for (const ch of letters) {
+      if (collapseDoubles && ch === lastChar && ch >= "a" && ch <= "z") continue;
+      out.key += ch;
+      out.origin.push(index);
+      lastChar = ch;
+    }
+  };
+
+  for (let i = 0; i < word.length; ) {
+    if (i === magicIndex) {
+      push(word[i] === "a" ? "ei" : "ai", wordStart + i);
+      i++;
+      continue;
+    }
+    if (dropFinalE && i === word.length - 1) break;
+    if (isLatin && i === word.length - 3 && word.length >= 5 && word.endsWith("ate")) {
+      // Multi-syllable "-ate" sits between Russian "-ат" ("донат") and "-ейт" ("донейт", "тиммейт").
+      push("et", wordStart + i);
+      break;
+    }
+    if (isLatin && i === word.length - 2 && word.endsWith("ge")) {
+      push("zh", wordStart + i);
+      break;
+    }
+    if (isLatin && i > 0 && isVowel(word[i - 1]) && word.startsWith("gh", i)) {
+      i += 2;
+      continue;
+    }
+    const char = word[i];
+    const rule = PHONETIC_RULES[char]?.find(([from]) => word.startsWith(from, i));
+    if (rule) {
+      push(rule[1], wordStart + i);
+      i += rule[0].length;
+      continue;
+    }
+    if (char === "c") {
+      push("eiy".includes(word[i + 1] ?? "") ? "s" : "k", wordStart + i);
+    } else {
+      push(LATIN[char] ?? char, wordStart + i);
+    }
+    i++;
+  }
+}
 
 /**
  * `text` in the common spelling: `key` has the letters in Latin and one space for any run of other characters,
  * `origin[i]` is the index in `text` of the character that gave `key[i]`.
  */
 function spell(text) {
-  let key = "";
-  const origin = [];
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index].toLowerCase();
-    const latin = isLetter(char) ? (LATIN[char] ?? char) : key.endsWith(" ") ? "" : " ";
-    key += latin;
-    for (let i = 0; i < latin.length; i++) origin.push(index);
+  const out = { key: "", origin: [] };
+  for (let index = 0; index < text.length; ) {
+    if (!isLetter(text[index])) {
+      if (!out.key.endsWith(" ")) {
+        out.key += " ";
+        out.origin.push(index);
+      }
+      index++;
+      continue;
+    }
+    const start = index;
+    while (index < text.length && isLetter(text[index])) index++;
+    spellWord(text.slice(start, index), start, out);
   }
-  return { key, origin };
+  return out;
 }
 
 /** The list typed by the user as matchers; lines without a letter (an empty one, a lone "*") are skipped. */
@@ -64,6 +151,7 @@ export function compileKeywords(text) {
  * errors.
  */
 function approximateMatches(pattern, text, maxErrors) {
+  const forgiveVoicing = maxErrors >= 1;
   let errors = Array.from({ length: text.length + 1 }, () => 0); // a match may start anywhere in the text
   let starts = errors.map((_, j) => j);
   for (let i = 1; i <= pattern.length; i++) {
@@ -71,7 +159,7 @@ function approximateMatches(pattern, text, maxErrors) {
     const rowStarts = [0];
     for (let j = 1; j <= text.length; j++) {
       const options = [
-        [errors[j - 1] + changeCost(pattern[i - 1], text[j - 1]), starts[j - 1]],
+        [errors[j - 1] + changeCost(pattern[i - 1], text[j - 1], forgiveVoicing), starts[j - 1]],
         [errors[j] + lossCost(pattern[i - 1]), starts[j]], // a letter of the pattern lost in the text
         [rowErrors[j - 1] + lossCost(text[j - 1]), rowStarts[j - 1]], // a letter added in the text
       ];
