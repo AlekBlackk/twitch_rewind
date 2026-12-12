@@ -7,7 +7,7 @@
 **Вернитесь к началу прямого эфира Twitch, даже если запись ещё не опубликована.**
 
 ![Chrome · Manifest V3](https://img.shields.io/badge/Chrome-Manifest%20V3-352454?style=flat-square&logo=googlechrome&logoColor=white)
-![Версия 1.1.1](https://img.shields.io/badge/%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-1.1.1-7C3AED?style=flat-square)
+![Версия 1.1.2](https://img.shields.io/badge/%D0%B2%D0%B5%D1%80%D1%81%D0%B8%D1%8F-1.1.2-7C3AED?style=flat-square)
 
 **[Установка](#установка)** · [Возможности](#возможности) · [Моменты по ключевым словам](#моменты-по-ключевым-словам) · [Разработка](#разработка)
 
