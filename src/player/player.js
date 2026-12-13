@@ -327,7 +327,7 @@ function play(qualities) {
   sourceUrl = masterUrl ?? qualities[0].url;
   hls.loadSource(sourceUrl);
   hls.attachMedia(video);
-  seekPreview.open(sourceUrl);
+  seekPreview.open(qualities.at(-1).url);
   video.play().catch(() => {}); // autoplay may be blocked: then the user presses play
 }
 
