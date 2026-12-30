@@ -1,7 +1,9 @@
 import { findLivePlaylist, getBroadcasts, getPastStreams, parseLogin, searchChannels } from "../core/twitch.js";
-import { createLiveChat, createVodChat, noChat } from "../core/chat.js";
+import { createLiveChat, createLiveVodChat, createVodChat, mergeVisibleWithDeleted, noChat } from "../core/chat.js";
+import { deletedStorageKey, loadDeletedMessages, mergeDeletedMessages, saveDeletedMessages } from "../core/deleted.js";
 import { getSavedBroadcasts, getWatchedChannels, unwatchChannel, watchChannel } from "../core/saved.js";
 import { loadEmotes } from "../core/emotes.js";
+import { EMPTY_BADGES, loadBadges, resolveBadges } from "../core/badges.js";
 import { buildMasterPlaylist, findQualities, parseQuality, SOURCE } from "../core/quality.js";
 import { ICONS } from "./icons.js";
 import { openClipEditor } from "./clip-editor.js";
@@ -10,8 +12,8 @@ import { createSeekPreview } from "./seek-preview.js";
 import { MIN_CLIP_SECONDS, storedUrl } from "../core/clip.js";
 
 const $ = (id) => document.getElementById(id);
-const [status, browse, list, watch, back, video, chatList, search, period, sort] =
-  ["status", "browse", "list", "watch", "back", "video", "chat", "search", "period", "sort"].map($);
+const [status, browse, list, watch, back, video, chatList, deletedList, deletedCount, search, period, sort] =
+  ["status", "browse", "list", "watch", "back", "video", "chat", "deleted-list", "deleted-count", "search", "period", "sort"].map($);
 const [stage, playButton, muteButton, volume, seek, timeLabel, goLive, fullscreenButton] =
   ["stage", "play", "mute", "volume", "seek", "time", "go-live", "fullscreen"].map($);
 const [settingsButton, settingsMenu, speedMenu, qualitySection, qualityMenu] =
@@ -30,8 +32,13 @@ let sourceHeight = 0; // the source playlist does not say its resolution: it is 
 let chat = null;
 let current = null;
 let lastShownId; // last chat message rendered, to skip re-rendering an unchanged chat
+let savedDeleted = []; // deleted messages loaded from storage for the current broadcast
+let lastDeletedKey = "";
+let deletedSaveTimer = null;
 let emotes = new Map(); // third-party emote name -> image URL, filled in after the channel loads
 let emotesRequested = false;
+let badges = EMPTY_BADGES; // Twitch + third-party badge catalog for the current channel
+let badgesRequested = false;
 const moments = createMoments({ video, readSetting, writeSetting, formatTime });
 const seekPreview = createSeekPreview({ seek, formatTime });
 
@@ -84,6 +91,8 @@ function openChannel(channel) {
   $("channel").value = login = channel;
   emotes = new Map(); // emotes belong to the channel
   emotesRequested = false;
+  badges = EMPTY_BADGES;
+  badgesRequested = false;
   broadcasts = [];
   list.replaceChildren();
   showList();
@@ -181,6 +190,17 @@ async function showList() {
         emotes = loaded;
         lastShownId = undefined; // show the chat again with the emotes
         renderChat();
+        renderDeleted(true);
+      });
+    }
+    if (!badgesRequested) {
+      badgesRequested = true; // badges are loaded once per channel (global sets are cached per session)
+      loadBadges(requested).then((loaded) => {
+        if (login !== requested) return;
+        badges = loaded;
+        lastShownId = undefined; // show the chat again with the badges
+        renderChat();
+        renderDeleted(true);
       });
     }
     const listed = new Set(channel.broadcasts.map((b) => b.streamId));
@@ -295,9 +315,22 @@ async function open(broadcast) {
     status.textContent = broadcast.title;
     play(qualities);
     moments.open(broadcast, playlistUrl);
-    if (broadcast.videoId) chat = createVodChat(broadcast.videoId, renderChat);
+    if (broadcast.videoId && broadcast.live) chat = createLiveVodChat(broadcast.videoId, login, broadcast.chatStartedAt ?? broadcast.startedAt, onChatUpdate);
+    else if (broadcast.videoId) chat = createVodChat(broadcast.videoId, onChatUpdate);
     else if (!broadcast.live) chat = noChat;
-    else chat = createLiveChat(login, broadcast.startedAt, renderChat);
+    else chat = createLiveChat(login, broadcast.startedAt, onChatUpdate);
+    savedDeleted = [];
+    lastDeletedKey = "";
+    renderDeleted(true);
+    if (broadcast.streamId) {
+      loadDeletedMessages(broadcast.streamId).then((loaded) => {
+        if (current !== broadcast) return;
+        savedDeleted = loaded;
+        lastShownId = undefined;
+        renderChat();
+        renderDeleted();
+      });
+    }
   } catch (error) {
     status.textContent = error.message;
   }
@@ -342,12 +375,17 @@ function stop() {
   qualitySection.hidden = true;
   renderSettingsButton();
   seekPreview.close();
+  flushDeletedSave();
   chat?.close();
   chat = null;
   moments.close();
   lastShownId = undefined;
+  savedDeleted = [];
+  lastDeletedKey = "";
   video.removeAttribute("src");
   chatList.replaceChildren();
+  deletedList.replaceChildren();
+  deletedCount.textContent = "";
 }
 
 back.addEventListener("click", showList);
@@ -615,18 +653,105 @@ clipButton.addEventListener("click", () => {
   openClipEditor({ sourceUrl, fragments, anchor: video.currentTime, end: seekableEnd(), volume: video.volume, muted: video.muted });
 });
 
+// ---- Side panel tabs: chat, deleted messages, moments
+
+const sideTabs = {
+  chat: { tab: $("tab-chat"), panel: chatList },
+  deleted: { tab: $("tab-deleted"), panel: deletedList },
+  moments: { tab: $("tab-moments"), panel: $("moments") },
+};
+
+function selectSideTab(name) {
+  for (const [tabName, { tab, panel }] of Object.entries(sideTabs)) {
+    tab.setAttribute("aria-selected", tabName === name);
+    panel.hidden = tabName !== name;
+  }
+  if (name === "chat") chatList.scrollTop = chatList.scrollHeight;
+  if (name === "deleted") deletedList.scrollTop = deletedList.scrollHeight;
+}
+for (const [name, { tab }] of Object.entries(sideTabs)) tab.addEventListener("click", () => selectSideTab(name));
+addEventListener("pagehide", flushDeletedSave);
+
+globalThis.chrome?.storage?.onChanged?.addListener((changes, area) => {
+  if (area !== "local" || !current?.streamId) return;
+  const change = changes[deletedStorageKey(current.streamId)];
+  if (!change) return;
+  savedDeleted = Array.isArray(change.newValue) ? change.newValue : [];
+  lastShownId = undefined;
+  renderChat();
+  renderDeleted();
+});
+
+const DELETED_SEEK_PRE_ROLL = 3;
+const DELETED_SAVE_DEBOUNCE_MS = 1000;
+
+function flushDeletedSave() {
+  clearTimeout(deletedSaveTimer);
+  deletedSaveTimer = null;
+  if (!current?.streamId || !chat) return;
+  const liveDeleted = chat.deletedMessages();
+  if (liveDeleted.length) saveDeletedMessages(current.streamId, liveDeleted).catch(() => {});
+}
+
+function scheduleDeletedSave() {
+  if (deletedSaveTimer) return;
+  deletedSaveTimer = setTimeout(flushDeletedSave, DELETED_SAVE_DEBOUNCE_MS);
+}
+
+function onChatUpdate() {
+  renderChat();
+  if (current?.streamId && chat?.deletedMessages().length) scheduleDeletedSave();
+  renderDeleted();
+}
+
+function renderDeleted(force = false) {
+  const allDeleted = mergeDeletedMessages(savedDeleted, chat?.deletedMessages() ?? []);
+  const key = `${allDeleted.length}:${allDeleted.at(-1)?.id ?? ""}:${current?.live ? 1 : 0}`;
+  if (!force && key === lastDeletedKey) return;
+  lastDeletedKey = key;
+  deletedCount.textContent = allDeleted.length ? ` (${allDeleted.length})` : "";
+  if (allDeleted.length) {
+    const atBottom = deletedList.scrollHeight - deletedList.scrollTop - deletedList.clientHeight < 24;
+    deletedList.replaceChildren(...allDeleted.map((message) => {
+      const item = renderMessage(message, { showDeleted: false });
+      item.title = `${formatTime(message.at)} — перейти к этому моменту`;
+      item.addEventListener("click", () => {
+        video.currentTime = Math.max(0, message.at - DELETED_SEEK_PRE_ROLL);
+      });
+      return item;
+    }));
+    if (atBottom) deletedList.scrollTop = deletedList.scrollHeight;
+  } else {
+    const hint = document.createElement("li");
+    hint.className = "hint";
+    hint.textContent = current?.live
+      ? "Удалённых сообщений пока нет"
+      : "Сохранённых удалённых сообщений нет: они собираются, пока открыт прямой эфир";
+    deletedList.replaceChildren(hint);
+  }
+}
+
 function renderChat() {
   if (!chat) return;
-  const messages = chat.messagesAt(video.currentTime);
+  const messages = mergeVisibleWithDeleted(chat.messagesAt(video.currentTime), savedDeleted, video.currentTime);
   const shownId = messages.at(-1)?.id ?? "empty";
-  if (shownId === lastShownId) return;
+  if (shownId === lastShownId) {
+    if (messages.length && chatList.children.length === messages.length && chatList.firstElementChild?.dataset.id === messages[0].id) {
+      syncDeleted(messages);
+      return;
+    }
+    if (!messages.length) return;
+  }
   const previous = lastShownId === undefined || lastShownId === "empty" ? -1 : messages.findLastIndex((m) => m.id === lastShownId);
+  const canAppend = previous >= 0 && chatList.lastElementChild?.dataset.id === lastShownId;
   lastShownId = shownId;
-  if (previous >= 0) {
+  if (canAppend) {
     // playback went on: the window moved forward, so only the new lines are added (and the oldest dropped)
     // instead of rebuilding all of them, emote images included
     chatList.append(...messages.slice(previous + 1).map(renderMessage));
     while (chatList.children.length > messages.length) chatList.firstElementChild.remove();
+    if (chatList.children.length === messages.length) syncDeleted(messages);
+    else chatList.replaceChildren(...messages.map(renderMessage));
   } else if (messages.length) {
     chatList.replaceChildren(...messages.map(renderMessage));
   } else {
@@ -638,16 +763,44 @@ function renderChat() {
   chatList.scrollTop = chatList.scrollHeight;
 }
 
-function renderMessage({ author, color, sentAt, at, parts }) {
+function syncDeleted(messages) {
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].deleted) markDeleted(chatList.children[i]);
+  }
+}
+
+function markDeleted(item) {
+  if (!item || item.classList.contains("deleted")) return;
+  item.classList.add("deleted");
+  const label = document.createElement("span");
+  label.className = "deleted-label";
+  label.textContent = " (удалено)";
+  item.append(label);
+}
+
+function renderMessage(message, { showDeleted = true } = {}) {
+  const { id, author, color, sentAt, at, parts, deleted } = message;
   const item = document.createElement("li");
+  item.dataset.id = id;
   const time = document.createElement("time");
   time.textContent = new Date(sentAt).toLocaleTimeString("ru", { hour: "2-digit", minute: "2-digit" });
   time.title = `${formatTime(at)} от начала эфира`;
+  const badgeNodes = resolveBadges(badges, message).map(badgeImage);
   const name = document.createElement("b");
   name.textContent = `${author}: `;
   name.style.color = color ?? "#bf94ff";
-  item.append(time, name, ...parts.flatMap(renderPart));
+  item.append(time, ...badgeNodes, name, ...parts.flatMap(renderPart));
+  if (showDeleted && deleted) markDeleted(item);
   return item;
+}
+
+function badgeImage({ url, title, color }) {
+  const image = document.createElement("img");
+  image.className = "badge";
+  image.src = url;
+  image.alt = image.title = title;
+  if (color) image.style.backgroundColor = color;
+  return image;
 }
 
 function emoteImage(url, name) {

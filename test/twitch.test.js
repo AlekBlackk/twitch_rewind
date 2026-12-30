@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discoverServers, dvrPath, getPastStreams, parseLogin, parsePreviewUrl, searchChannels } from "../src/core/twitch.js";
+import { discoverServers, dvrPath, getBroadcasts, getComments, getPastStreams, parseLogin, parsePreviewUrl, searchChannels } from "../src/core/twitch.js";
 import { parseIrcMessage } from "../src/core/chat.js";
 import { twitchEmoteUrl } from "../src/core/emotes.js";
 
@@ -61,15 +61,49 @@ test("parseLogin accepts names and channel URLs, rejects junk", () => {
 });
 
 test("parseIrcMessage reads a tagged PRIVMSG and ignores the rest", () => {
-  const line = "@color=#1E90FF;display-name=Foo;id=abc;tmi-sent-ts=1792394912000 :foo!foo@foo.tmi.twitch.tv PRIVMSG #melharucos :привет: всем";
+  const line = "@badges=moderator/1,subscriber/12;color=#1E90FF;display-name=Foo;id=abc;tmi-sent-ts=1792394912000;user-id=42 :foo!foo@foo.tmi.twitch.tv PRIVMSG #melharucos :привет: всем";
   assert.deepEqual(parseIrcMessage(line, 1792394902000), {
-    id: "abc", at: 10, sentAt: 1792394912000, author: "Foo", color: "#1E90FF",
+    id: "abc", at: 10, sentAt: 1792394912000, userId: "42", author: "Foo", color: "#1E90FF",
+    badges: [{ id: "moderator", version: "1" }, { id: "subscriber", version: "12" }],
     parts: [{ text: "привет: всем" }],
   });
   assert.equal(parseIrcMessage(":tmi.twitch.tv 001 justinfan1 :Welcome", 0), null);
   // a one-word message has no ":" before it (seen in real recent-messages output)
   const oneWord = "@display-name=どーず;id=x;tmi-sent-ts=1000;emotes :dozz_ow!dozz_ow@dozz_ow.tmi.twitch.tv PRIVMSG #ow_esports_jp ここでクイーンか";
-  assert.deepEqual(parseIrcMessage(oneWord, 0).parts, [{ text: "ここでクイーンか" }]);
+  const parsedOneWord = parseIrcMessage(oneWord, 0);
+  assert.deepEqual(parsedOneWord.parts, [{ text: "ここでクイーンか" }]);
+  assert.equal(parsedOneWord.userId, null);
+  assert.deepEqual(parsedOneWord.badges, []);
+});
+
+test("getComments reads userId and badges, skipping empty badge placeholders", async (t) => {
+  const edges = [{
+    node: {
+      id: "c1",
+      createdAt: "2026-10-19T08:45:48Z",
+      contentOffsetSeconds: 12,
+      commenter: { id: "99", displayName: "Viewer" },
+      message: {
+        userColor: "#ff0000",
+        userBadges: [
+          { setID: "subscriber", version: "6" },
+          { setID: "", version: "" },
+        ],
+        fragments: [{ text: "hi ", emote: null }, { text: "Kappa", emote: { emoteID: "25" } }],
+      },
+    },
+  }];
+  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ data: { video: { comments: { edges } } } }) }));
+  assert.deepEqual(await getComments("123", 10), [{
+    id: "c1",
+    at: 12,
+    sentAt: Date.parse("2026-10-19T08:45:48Z"),
+    userId: "99",
+    author: "Viewer",
+    color: "#ff0000",
+    badges: [{ id: "subscriber", version: "6" }],
+    parts: [{ text: "hi " }, { emote: twitchEmoteUrl("25"), name: "Kappa" }],
+  }]);
 });
 
 test("parseIrcMessage splits Twitch emotes out of the text, counting positions in characters", () => {
@@ -94,4 +128,37 @@ test("searchChannels returns the login and display name of each match", async (t
     { login: "whyloverr", displayName: "WHYLOVERR" },
   ]);
   assert.deepEqual(JSON.parse(fetched.mock.calls[0].arguments[1].body).variables, { q: "whyl" }); // the text is a variable, not part of the query
+});
+
+test("getBroadcasts sets chatStartedAt from video.createdAt so live IRC aligns with VOD replay", async (t) => {
+  const preview = `https://d3fi1amfgojobc.cloudfront.net/${"a".repeat(20)}_chan_42_1700000000/storyboards/9-strip-0.jpg`;
+  const vodCreatedAt = "2023-11-14T22:13:27Z"; // 7 s after 1700000000
+  t.mock.method(globalThis, "fetch", async () => ({
+    ok: true,
+    json: async () => ({
+      data: {
+        user: {
+          id: "7",
+          stream: { id: "42", createdAt: "2023-11-14T22:13:20Z", previewImageURL: "https://img/live.jpg" },
+          videos: {
+            edges: [{
+              node: {
+                id: "99",
+                title: "Live stream",
+                createdAt: vodCreatedAt,
+                lengthSeconds: 120,
+                status: "RECORDING",
+                animatedPreviewURL: preview,
+                previewThumbnailURL: "https://img/vod.jpg",
+              },
+            }],
+          },
+        },
+      },
+    }),
+  }));
+
+  const { broadcasts } = await getBroadcasts("chan");
+  assert.equal(broadcasts[0].startedAt, 1700000000 * 1000);
+  assert.equal(broadcasts[0].chatStartedAt, Date.parse(vodCreatedAt));
 });

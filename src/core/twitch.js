@@ -24,7 +24,7 @@ const CHANNEL_QUERY = `query($login: String!) {
     id
     stream { id createdAt previewImageURL(width: 320, height: 180) }
     videos(first: 100, type: ARCHIVE) { edges { node {
-      id title lengthSeconds status animatedPreviewURL previewThumbnailURL(width: 320, height: 180)
+      id title createdAt lengthSeconds status animatedPreviewURL previewThumbnailURL(width: 320, height: 180)
     } } }
   }
 }`;
@@ -33,8 +33,8 @@ const PAST_STREAMS_TIMEOUT_MS = 20000;
 
 const COMMENTS_QUERY = `query($id: ID!, $offset: Int!) {
   video(id: $id) { comments(contentOffsetSeconds: $offset) { edges { node {
-    id createdAt contentOffsetSeconds commenter { displayName }
-    message { userColor fragments { text emote { emoteID } } }
+    id createdAt contentOffsetSeconds commenter { id displayName }
+    message { userColor userBadges { setID version } fragments { text emote { emoteID } } }
   } } } }
 }`;
 
@@ -95,6 +95,7 @@ export async function getBroadcasts(login) {
     const preview = parsePreviewUrl(node.animatedPreviewURL);
     if (!preview) return []; // still processing: no playlist yet
     const live = node.status === "RECORDING" && preview.streamId === user.stream?.id;
+    const vodStartedAt = Date.parse(node.createdAt);
     return [{
       videoId: node.id,
       title: node.title,
@@ -103,6 +104,9 @@ export async function getBroadcasts(login) {
       duration: node.lengthSeconds,
       live,
       ...preview,
+      // Twitch anchors VOD contentOffsetSeconds to video.createdAt (5-10 s after the CDN path's
+      // stream start), so live IRC chat uses the same origin to stay aligned with VOD replay.
+      chatStartedAt: Number.isFinite(vodStartedAt) ? vodStartedAt : preview.startedAt,
     }];
   });
 
@@ -198,10 +202,30 @@ export async function getComments(videoId, offset) {
     id: node.id,
     at: node.contentOffsetSeconds,
     sentAt: Date.parse(node.createdAt),
+    userId: node.commenter?.id ?? null,
     author: node.commenter?.displayName ?? "",
     color: node.message.userColor,
+    // Twitch occasionally includes empty { setID: "", version: "" } placeholders in VOD comments
+    badges: (node.message.userBadges ?? [])
+      .filter((b) => b.setID)
+      .map((b) => ({ id: b.setID, version: b.version })),
     // third-party emotes arrive as plain text: they are matched by name when the message is shown
     parts: node.message.fragments.map((f) =>
       f.emote ? { emote: twitchEmoteUrl(f.emote.emoteID), name: f.text } : { text: f.text }),
   }));
+}
+
+/** Global Twitch chat badges: { setID, version, title, imageURL }. */
+export async function getGlobalBadges() {
+  const { badges } = await gql(`{ badges { setID version title imageURL(size: DOUBLE) } }`);
+  return badges ?? [];
+}
+
+/** Channel-specific Twitch chat badges (subscriber, bits, etc.): { setID, version, title, imageURL }. */
+export async function getChannelBadges(login) {
+  const { user } = await gql(
+    `query($login: String!) { user(login: $login) { broadcastBadges { setID version title imageURL(size: DOUBLE) } } }`,
+    { login },
+  );
+  return user?.broadcastBadges ?? [];
 }

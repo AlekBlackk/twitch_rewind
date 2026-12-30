@@ -34,15 +34,29 @@
     "https://sullygnome.com/*",
     "https://recent-messages.robotty.de/*",
     "https://7tv.io/*",
-    "https://api.betterttv.net/*"
+    "https://api.betterttv.net/*",
+    "https://api.frankerfacez.com/*",
+    "https://api.chatterino.com/*"
   ],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.twitch.tv/*"
+      ],
+      "js": [
+        "src/content-chat.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
   "web_accessible_resources": [
     {
       "resources": [
-        "src/player/player.html"
+        "src/player/player.html",
+        "src/core/*.js"
       ],
       "matches": [
         "https://www.twitch.tv/*"

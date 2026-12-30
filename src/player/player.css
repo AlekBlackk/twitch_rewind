@@ -810,15 +810,20 @@ video {
 
 #tabs button {
   flex: 1;
+  padding: 7px 6px;
+  border-radius: 0;
+  border-left: none;
+  font-size: 13px;
+  white-space: nowrap;
 }
 
 #tabs button:first-child {
   border-radius: 8px 0 0 8px;
+  border-left: 1px solid var(--border);
 }
 
 #tabs button:last-child {
   border-radius: 0 8px 8px 0;
-  border-left: none;
 }
 
 #tabs button[aria-selected="true"] {
@@ -827,7 +832,7 @@ video {
   font-weight: 600;
 }
 
-#chat, #moments-list {
+#chat, #deleted-list, #moments-list {
   margin: 0;
   padding: 8px;
   overflow-y: auto;
@@ -839,7 +844,7 @@ video {
   line-height: 1.45;
 }
 
-#chat {
+#chat, #deleted-list {
   flex: 1;
   min-height: 0;
 }
@@ -942,39 +947,63 @@ video {
   color: inherit;
 }
 
-#moments-count {
-  margin-left: 4px;
+#moments-count, #deleted-count {
+  margin-left: 3px;
   font-variant-numeric: tabular-nums;
 }
 
-#chat li {
+#chat li, #deleted-list li {
   padding: 3px 6px;
   border-radius: 6px;
 }
 
-#chat li:hover {
+#deleted-list li {
+  cursor: pointer;
+}
+
+#chat li:hover, #deleted-list li:hover {
   background: rgb(255 255 255 / 0.05);
 }
 
-#chat time {
+#chat li.deleted {
+  opacity: 0.55;
+}
+
+#chat .deleted-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+#chat time, #deleted-list time {
   margin-right: 6px;
   color: #adadb8;
   font-size: 12px;
 }
 
-#chat .emote {
+#chat .badge, #deleted-list .badge {
+  width: 18px;
+  height: 18px;
+  margin: -2px 3px 0 0;
+  border-radius: 3px;
+  vertical-align: middle;
+  object-fit: contain;
+}
+
+#chat .emote, #deleted-list .emote {
   height: 28px;
   margin: -6px 1px;
   vertical-align: middle;
 }
 
-#chat li.hint {
+#chat li.hint, #deleted-list li.hint {
   padding: 32px 12px;
   text-align: center;
   color: #8a8a96;
+  cursor: default;
 }
 
-#chat li.hint:hover {
+#chat li.hint:hover, #deleted-list li.hint:hover {
   background: none;
 }
 

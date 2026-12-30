@@ -15,9 +15,8 @@ const MB = 1e6;
 const modelSize = `${MODEL_SIZE_GB.toLocaleString("ru")} ГБ`;
 
 export function createMoments({ video, readSetting, writeSetting, formatTime }) {
-  const tabs = { chat: $("tab-chat"), moments: $("tab-moments") };
-  const [chat, pane, keywordsInput, languageSelect, toggle, reset, status, list, marks, count] =
-    ["chat", "moments", "keywords", "moments-language", "moments-toggle", "moments-reset", "moments-status", "moments-list", "seek-marks", "moments-count"].map($);
+  const [keywordsInput, languageSelect, toggle, reset, status, list, marks, count] =
+    ["keywords", "moments-language", "moments-toggle", "moments-reset", "moments-status", "moments-list", "seek-marks", "moments-count"].map($);
 
   keywordsInput.value = readSetting("keywords") ?? "";
   languageSelect.value = readSetting("language") ?? "russian";
@@ -36,16 +35,6 @@ export function createMoments({ video, readSetting, writeSetting, formatTime }) 
   let modelPresent = true; // false when the model has to be downloaded: the button then says so, and asks nothing else
   let marksDrawn = { moments: null, duration: 0 };
   let barLength = 0; // seconds the seek bar is long, as the player last said
-
-  // ---- Tabs
-
-  function selectTab(name) {
-    for (const [tabName, tab] of Object.entries(tabs)) tab.setAttribute("aria-selected", tabName === name);
-    chat.hidden = name !== "chat";
-    pane.hidden = name !== "moments";
-    if (name === "chat") chat.scrollTop = chat.scrollHeight; // the chat kept filling while it was hidden
-  }
-  for (const [name, tab] of Object.entries(tabs)) tab.addEventListener("click", () => selectTab(name));
 
   // ---- Keywords
 

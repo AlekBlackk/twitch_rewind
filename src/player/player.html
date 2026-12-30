@@ -98,9 +98,11 @@
     <aside id="side">
       <div id="tabs" role="tablist">
         <button id="tab-chat" role="tab" aria-selected="true" aria-controls="chat">Чат</button>
+        <button id="tab-deleted" role="tab" aria-selected="false" aria-controls="deleted-list">Удалённые<span id="deleted-count"></span></button>
         <button id="tab-moments" role="tab" aria-selected="false" aria-controls="moments">Моменты<span id="moments-count"></span></button>
       </div>
       <ol id="chat" aria-label="Чат"></ol>
+      <ol id="deleted-list" aria-label="Удалённые сообщения" hidden></ol>
       <section id="moments" aria-label="Моменты по ключевым словам" hidden>
         <textarea id="keywords" rows="3" aria-label="Ключевые слова" spellcheck="false"
           placeholder="Слова и фразы, по одному в строке.&#10;Хватит части слова"></textarea>
